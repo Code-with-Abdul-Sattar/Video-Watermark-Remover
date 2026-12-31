@@ -35,7 +35,11 @@ h1{font-size:clamp(2rem,6vw,3.3rem);line-height:1.1;margin:0 0 14px;font-weight:
 #preview{display:block;width:100%;max-height:62vh}
 #view{display:block;margin:auto;max-width:100%;max-height:62vh;touch-action:none;cursor:crosshair}
 .time{display:flex;align-items:center;gap:14px;padding:14px 6px;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+#source{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.time button{padding:6px 14px;min-width:78px}
 #seek{flex:1;min-width:0;accent-color:var(--g2)}
+#tune{display:flex;align-items:center;gap:12px;padding:0 6px 12px;color:var(--mute);font-size:13px}
+#tune input{flex:1;accent-color:var(--g2)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 4px 2px;border-top:1px solid var(--line)}
 fieldset{display:flex;margin:0 auto 0 0;padding:4px;border:1px solid var(--line);border-radius:99px}
 fieldset input{position:absolute;opacity:0;width:1px}
@@ -68,10 +72,12 @@ footer{margin-top:28px;text-align:center;color:var(--mute);font-size:12px}
 <label id="drop"><i>↑</i><b>Drop your video here</b><small>or click to browse (MP4, MOV, WebM)</small><input type="file" id="file" accept="video/*"></label>
 <section id="editor" hidden>
   <div class="stage"><canvas id="view"></canvas><video id="preview" controls playsinline hidden></video></div>
-  <div class="time"><span id="now">0:00</span><input type="range" id="seek" step="0.05" aria-label="Preview position"><span id="total">0:00</span></div>
+  <div class="time"><video id="source" playsinline preload="auto"></video><button id="play">Play</button><span id="now">0:00</span><input type="range" id="seek" step="0.05" aria-label="Preview position"><span id="total">0:00</span></div>
+  <label id="tune">Detection <input type="range" id="strength" min="4" max="40" value="30"></label>
   <div class="row">
     <fieldset id="mode" aria-label="Method">
-      <label><input type="radio" name="mode" value="fill" checked><span>Smart fill</span></label>
+      <label><input type="radio" name="mode" value="mark" checked><span>Watermark only</span></label>
+      <label><input type="radio" name="mode" value="fill"><span>Whole box</span></label>
       <label><input type="radio" name="mode" value="blur"><span>Blur</span></label>
     </fieldset>
     <button id="undo">Undo box</button>
@@ -96,7 +102,9 @@ const say = s => $('msg').textContent = s;
 const method = () => document.querySelector('[name=mode]:checked').value;
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
-function clean(ctx, {x, y, w, h}, mode) {
+function clean(ctx, box, mode) {
+  if (mode === 'mark') { if (box.steps) fillMarks(ctx, box); return; }
+  const {x, y, w, h} = box;
   if (mode === 'blur') {
     tiny.width = Math.max(1, Math.round(w / 16));
     tiny.height = Math.max(1, Math.round(h / 16));
@@ -130,11 +138,103 @@ function clean(ctx, {x, y, w, h}, mode) {
   ctx.putImageData(img, x - L, y - T);
 }
 
+const NEAR = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+
+// Sample frames across the video: edges that stay in place belong to the watermark
+async function analyse(box) {
+  const rx = Math.max(0, box.x - 4), ry = Math.max(0, box.y - 4);
+  const rw = Math.min(W, box.x + box.w + 4) - rx, rh = Math.min(H, box.y + box.h + 4) - ry;
+  const from = +$('seek').min, span = $('seek').max - from;
+  const times = Array.from({length: 16}, (_, i) => from + span * (i + 0.5) / 16);
+  const cx = new OffscreenCanvas(rw, rh).getContext('2d', {willReadFrequently: true});
+  const gx = [], gy = [];
+  for await (const r of sink.canvasesAtTimestamps(times)) {
+    if (!r) continue;
+    cx.drawImage(r.canvas, -rx, -ry, W, H);
+    const d = cx.getImageData(0, 0, rw, rh).data, lum = new Float32Array(rw * rh);
+    for (let i = 0; i < lum.length; i++) lum[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2];
+    gx.push(lum.map((v, i) => i % rw < rw - 1 ? lum[i + 1] - v : 0));
+    gy.push(lum.map((v, i) => i + rw < lum.length ? lum[i + rw] - v : 0));
+  }
+  if (!gx.length) throw new Error('no frames could be read');
+  const edge = new Float32Array(rw * rh), v = new Float32Array(gx.length);
+  for (const set of [gx, gy]) for (let i = 0; i < edge.length; i++) {
+    for (let k = 0; k < set.length; k++) v[k] = set[k][i];
+    v.sort();
+    edge[i] = Math.max(edge[i], v[Math.floor(v.length * 0.6)], -v[Math.floor(v.length * 0.4)]);
+  }
+  Object.assign(box, {rx, ry, rw, rh, edge});
+  buildMask(box);
+}
+
+function buildMask(box) {
+  const {rx, ry, rw, rh, edge} = box, limit = 44 - $('strength').value;
+  const mask = new Uint8Array(rw * rh), seen = new Uint8Array(rw * rh), stack = [];
+  edge.forEach((value, i) => {
+    if (value <= limit) return;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const X = i % rw + dx, Y = Math.floor(i / rw) + dy;
+      if (X + rx >= box.x && X + rx < box.x + box.w && Y + ry >= box.y && Y + ry < box.y + box.h) mask[Y * rw + X] = 1;
+    }
+  });
+  // Anything not reachable from outside is the mark or a gap inside it
+  const visit = i => { if (i >= 0 && i < mask.length && !mask[i] && !seen[i]) { seen[i] = 1; stack.push(i); } };
+  for (let i = 0; i < mask.length; i++) if (i < rw || i >= mask.length - rw || i % rw === 0 || i % rw === rw - 1) visit(i);
+  while (stack.length) {
+    const i = stack.pop();
+    visit(i - rw); visit(i + rw);
+    if (i % rw) visit(i - 1);
+    if (i % rw < rw - 1) visit(i + 1);
+  }
+  let left = [];
+  for (let i = 0; i < mask.length; i++) if (!seen[i]) left.push(i);
+  // Repair order: outer pixels first, working inwards
+  const done = seen.slice(), steps = [];
+  while (left.length) {
+    const now = [], later = [];
+    for (const i of left) {
+      const near = [];
+      for (const [dx, dy] of NEAR) {
+        const X = i % rw + dx, j = i + dy * rw + dx;
+        if (X >= 0 && X < rw && done[j]) near.push(j);
+      }
+      if (near.length) now.push([i, near]); else later.push(i);
+    }
+    if (!now.length) break;
+    for (const step of now) { done[step[0]] = 1; steps.push(step); }
+    left = later;
+  }
+  box.steps = steps;
+}
+
+function fillMarks(ctx, {rx, ry, rw, rh, steps}) {
+  const img = ctx.getImageData(rx, ry, rw, rh), d = img.data;
+  for (const [i, near] of steps) for (let c = 0; c < 3; c++) {
+    let sum = 0;
+    for (const j of near) sum += d[j * 4 + c];
+    d[i * 4 + c] = sum / near.length;
+  }
+  ctx.putImageData(img, rx, ry);
+}
+
+async function scan(box) {
+  lock(true);
+  $('bar').hidden = true;
+  say('Finding the watermark…');
+  try {
+    await analyse(box);
+    say('Check the preview. Raise Detection if traces remain, lower it if too much changes.');
+  } catch (e) { say('Could not analyse this area: ' + e.message); }
+  lock(false);
+  paint();
+}
+
 function paint() {
   if (!frame) return;
   vctx.drawImage(frame, 0, 0, W, H);
   const all = drag ? [...boxes, drag.box] : boxes;
   all.forEach(b => { if (b.w > 3 && b.h > 3) clean(vctx, b, method()); });
+  if (!$('source').paused) return;
   const line = Math.max(2, W / 320);
   all.forEach(b => {
     for (const [dash, width, color] of [[[], line * 2.5, 'rgba(0,0,0,.55)'], [[line * 4, line * 3], line, '#f3d68f']]) {
@@ -176,6 +276,7 @@ function reset() {
 
 async function load(f) {
   if (!f || working) return;
+  $('source').pause();
   say('Opening video…');
   try {
     if (!window.VideoEncoder) throw new Error('This browser cannot process video. Use the latest Chrome or Edge.');
@@ -192,20 +293,24 @@ async function load(f) {
     $('now').textContent = clock(start); $('total').textContent = clock($('seek').max);
     file = f; boxes = []; frame = null; reset();
     $('drop').hidden = true; $('editor').hidden = false;
+    URL.revokeObjectURL($('source').src);
+    $('play').hidden = false;
+    $('source').src = URL.createObjectURL(f);
     await show(start);
-    say('Drag on the video to draw a box over each watermark.');
+    say('Drag a box closely around each watermark.');
   } catch (e) { say(e.message); }
 }
 
 function lock(on) {
   working = on;
-  for (const id of ['run', 'undo', 'other', 'mode', 'seek']) $(id).disabled = on;
+  for (const id of ['run', 'undo', 'other', 'mode', 'seek', 'strength', 'play']) $(id).disabled = on;
   $('bar').hidden = !on;
   $('bar').value = 0;
   if (!on) $('run').disabled = !boxes.length;
 }
 
 $('run').onclick = async () => {
+  $('source').pause();
   const mode = method();
   const canvas = new OffscreenCanvas(W, H), ctx = canvas.getContext('2d', {willReadFrequently: true});
   lock(true);
@@ -214,14 +319,17 @@ $('run').onclick = async () => {
     const input = new MB.Input({formats: MB.ALL_FORMATS, source: new MB.BlobSource(file)});
     const output = new MB.Output({format: new MB.Mp4OutputFormat(), target: new MB.BufferTarget()});
     const avc = await MB.canEncodeVideo('avc', {width: W, height: H});
+    // Keep source quality: constant quality if the browser supports it, else well above the original bitrate
+    const stats = await (await input.getPrimaryVideoTrack()).computePacketStats(600);
+    const bitrate = Math.round(Math.min(80e6, Math.max(8e6, stats.averageBitrate * 3)));
     const job = await MB.Conversion.init({input, output, video: {
       codec: avc ? 'avc' : undefined,
-      bitrate: MB.QUALITY_HIGH,
+      quality: new MB.Quality({quantizer: 17, bitrate}),
       allowTransformationMetadata: false,
       processedWidth: W,
       processedHeight: H,
       process: sample => {
-        sample.draw(ctx, 0, 0, W, H);
+        sample.draw(ctx, 0, 0, sample.displayWidth, sample.displayHeight); // never rescale
         boxes.forEach(b => clean(ctx, b, mode));
         return canvas;
       }
@@ -253,6 +361,7 @@ const pos = e => {
 };
 view.onpointerdown = e => {
   if (working) return;
+  $('source').pause();
   view.setPointerCapture(e.pointerId);
   const [x, y] = pos(e);
   drag = {x, y, box: {x, y, w: 0, h: 0}};
@@ -265,7 +374,7 @@ view.onpointermove = e => {
 };
 view.onpointerup = view.onpointercancel = () => {
   if (!drag) return;
-  if (drag.box.w > 3 && drag.box.h > 3) { boxes.push(drag.box); reset(); }
+  if (drag.box.w > 3 && drag.box.h > 3) { boxes.push(drag.box); reset(); scan(drag.box); }
   drag = null;
   paint();
 };
@@ -273,10 +382,28 @@ view.onpointerup = view.onpointercancel = () => {
 $('file').onchange = e => load(e.target.files[0]);
 $('other').onclick = () => { $('file').value = ''; $('file').click(); };
 $('undo').onclick = () => { boxes.pop(); reset(); paint(); };
-$('mode').onchange = () => { reset(); paint(); };
+$('mode').onchange = () => { $('tune').hidden = method() !== 'mark'; reset(); paint(); };
+$('strength').oninput = () => { boxes.forEach(b => b.edge && buildMask(b)); reset(); paint(); };
 $('edit').onclick = () => { reset(); paint(); };
 $('preview').onerror = () => say('The preview cannot play here, but you can still download the video.');
-$('seek').oninput = e => { $('now').textContent = clock(e.target.value); show(+e.target.value); };
+const source = $('source');
+function follow() {
+  if (source.paused) return;
+  frame = source; paint();
+  $('seek').value = source.currentTime;
+  $('now').textContent = clock(source.currentTime);
+  requestAnimationFrame(follow);
+}
+$('play').onclick = () => source.paused ? source.play() : source.pause();
+source.onplay = () => { $('play').textContent = 'Pause'; follow(); };
+source.onpause = () => { $('play').textContent = 'Play'; paint(); };
+source.onerror = () => { $('play').hidden = true; say('This file cannot play here, but you can still remove the watermark.'); };
+$('seek').oninput = e => {
+  const t = +e.target.value;
+  $('now').textContent = clock(t);
+  source.currentTime = t;
+  if (source.paused) show(t);
+};
 addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
 addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); load(e.dataTransfer.files[0]); });
