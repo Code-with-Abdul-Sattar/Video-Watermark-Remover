@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Video Watermark Remover</title>
+<meta name="description" content="Remove a watermark from your own video, right in your browser. Draw a box, export and watch the result before downloading. Your video is never uploaded.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23c79a3e'/><rect x='9' y='9' width='14' height='14' fill='none' stroke='%2317130a' stroke-width='2.5' stroke-dasharray='5 3'/></svg>">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600&display=swap">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f4f3f8;--glow:rgba(199,154,62,.2);--panel:#fff;--ink:#121528;--mute:#5d6279;--line:rgba(18,21,40,.12);--gold:#8a6716;--g1:#f3dc9f;--g2:#c79a3e;--on:#17130a;--shadow:0 24px 60px -32px rgba(18,21,40,.35)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1122;--glow:rgba(214,175,92,.15);--panel:#171b31;--ink:#f1eee6;--mute:#a3a7bf;--line:rgba(241,238,230,.12);--gold:#e5c57e;--shadow:0 30px 70px -30px rgba(0,0,0,.75);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1122;--glow:rgba(214,175,92,.15);--panel:#171b31;--ink:#f1eee6;--mute:#a3a7bf;--line:rgba(241,238,230,.12);--gold:#e5c57e;--shadow:0 30px 70px -30px rgba(0,0,0,.75);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*:before,*:after{box-sizing:inherit}
+body{margin:0;background:radial-gradient(900px 480px at 50% -120px,var(--glow),transparent 70%),var(--bg);color:var(--ink);font:15px/1.6 Sora,system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:20px 18px 48px}
+header{display:flex;align-items:center;gap:10px;font-weight:600;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.logo{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,var(--g1),var(--g2));position:relative}
+.logo:after{content:"";position:absolute;inset:8px;border:2px dashed var(--on);border-radius:2px}
+header span{margin-left:auto;font-weight:400;color:var(--mute);font-size:13px}
+.hero{text-align:center;padding:46px 0 30px}
+h1{font-size:clamp(2rem,6vw,3.3rem);line-height:1.1;margin:0 0 14px;font-weight:300;letter-spacing:-.035em}
+.hero p{margin:0 auto;max-width:46ch;color:var(--mute)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:14px}
+#drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:52px 16px;border:1px dashed var(--gold);border-radius:14px;cursor:pointer;text-align:center;transition:background .2s}
+#drop:hover,#drop.over{background:var(--glow)}
+#drop:focus-within,button:focus-visible,fieldset input:focus-visible+span{outline:2px solid var(--gold);outline-offset:3px}
+#drop i{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--g1),var(--g2));color:var(--on);font:600 26px/1 Sora,sans-serif;margin-bottom:10px}
+#drop b{font-size:1.2rem;font-weight:600}
+#drop small{color:var(--mute)}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+[hidden]{display:none!important}
+.stage{background:#07080f;border-radius:14px;overflow:hidden}
+#preview{display:block;width:100%;max-height:62vh}
+#view{display:block;margin:auto;max-width:100%;max-height:62vh;touch-action:none;cursor:crosshair}
+.time{display:flex;align-items:center;gap:14px;padding:14px 6px;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+#seek{flex:1;min-width:0;accent-color:var(--g2)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 4px 2px;border-top:1px solid var(--line)}
+fieldset{display:flex;margin:0 auto 0 0;padding:4px;border:1px solid var(--line);border-radius:99px}
+fieldset input{position:absolute;opacity:0;width:1px}
+fieldset span{display:block;text-align:center;padding:5px 14px;border-radius:99px;cursor:pointer;color:var(--mute)}
+fieldset input:checked+span{background:var(--ink);color:var(--panel)}
+button{font:inherit;padding:10px 18px;border-radius:99px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;transition:transform .15s,border-color .15s}
+button:hover:enabled{border-color:var(--gold);transform:translateY(-1px)}
+button.go{background:linear-gradient(135deg,var(--g1),var(--g2));border-color:transparent;color:var(--on);font-weight:600}
+button:disabled,fieldset:disabled{opacity:.4;cursor:default}
+progress{appearance:none;display:block;width:100%;height:6px;margin-top:14px;border:0;border-radius:99px;overflow:hidden;background:var(--line)}
+progress::-webkit-progress-bar{background:var(--line)}
+progress::-webkit-progress-value{background:linear-gradient(90deg,var(--g1),var(--g2))}
+progress::-moz-progress-bar{background:var(--g2)}
+#msg{min-height:1.6em;margin-top:14px;text-align:center;color:var(--gold)}
+ul{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 28px;list-style:none;margin:20px 0 0;padding:0;color:var(--mute);font-size:13px}
+li:before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:var(--g2);vertical-align:middle}
+footer{margin-top:28px;text-align:center;color:var(--mute);font-size:12px}
+@media (max-width:540px){header span{display:none}fieldset{width:100%}fieldset label{flex:1}.row button{flex:1}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header><i class="logo"></i>CleanFrame<span>Video watermark remover</span></header>
+<div class="hero">
+<h1>Remove the mark.<br>Keep the moment.</h1>
+<p>Draw a box over the watermark, export, then watch the full result before you download it.</p>
+</div>
+<div class="panel">
+<label id="drop"><i>↑</i><b>Drop your video here</b><small>or click to browse (MP4, MOV, WebM)</small><input type="file" id="file" accept="video/*"></label>
+<section id="editor" hidden>
+  <div class="stage"><canvas id="view"></canvas><video id="preview" controls playsinline hidden></video></div>
+  <div class="time"><span id="now">0:00</span><input type="range" id="seek" step="0.05" aria-label="Preview position"><span id="total">0:00</span></div>
+  <div class="row">
+    <fieldset id="mode" aria-label="Method">
+      <label><input type="radio" name="mode" value="fill" checked><span>Smart fill</span></label>
+      <label><input type="radio" name="mode" value="blur"><span>Blur</span></label>
+    </fieldset>
+    <button id="undo">Undo box</button>
+    <button id="other">New video</button>
+    <button id="run" class="go" disabled>Remove watermark</button>
+    <button id="edit" hidden>Back to editing</button>
+    <button id="save" class="go" hidden>Download video</button>
+  </div>
+  <progress id="bar" max="1" value="0" hidden></progress>
+</section>
+</div>
+<div id="msg" role="status"></div>
+<ul><li>Processed on your device</li><li>Full preview before download</li><li>MP4 export</li></ul>
+<footer>Use this only on videos you own or have permission to edit.</footer>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const view = $('view'), vctx = view.getContext('2d', {willReadFrequently: true});
+const tiny = document.createElement('canvas'), tctx = tiny.getContext('2d');
+let MB, file, sink, frame, drag, result, W, H, boxes = [], working = false, seeking = false, want = null;
+const say = s => $('msg').textContent = s;
+const method = () => document.querySelector('[name=mode]:checked').value;
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+function clean(ctx, {x, y, w, h}, mode) {
+  if (mode === 'blur') {
+    tiny.width = Math.max(1, Math.round(w / 16));
+    tiny.height = Math.max(1, Math.round(h / 16));
+    tctx.drawImage(ctx.canvas, x, y, w, h, 0, 0, tiny.width, tiny.height);
+    ctx.drawImage(tiny, x, y, w, h);
+    return;
+  }
+  // Smart fill: rebuild the box from the pixels just outside it
+  const L = x > 0 ? 1 : 0, T = y > 0 ? 1 : 0, R = x + w < W ? 1 : 0, B = y + h < H ? 1 : 0;
+  const img = ctx.getImageData(x - L, y - T, w + L + R, h + T + B), d = img.data, sw = img.width;
+  const src = d.slice(), px = (X, Y, c) => src[(Y * sw + X) * 4 + c];
+  const line = (n, at) => {
+    const out = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) {
+      let s = 0;
+      for (let k = -2; k <= 2; k++) s += at(Math.min(n - 1, Math.max(0, i + k)), c);
+      out[i * 3 + c] = s / 5;
+    }
+    return out;
+  };
+  const left = L && line(h, (i, c) => px(0, i + T, c)), right = R && line(h, (i, c) => px(sw - 1, i + T, c));
+  const top = T && line(w, (i, c) => px(i + L, 0, c)), bottom = B && line(w, (i, c) => px(i + L, img.height - 1, c));
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const a = L ? 1 / (i + 1) : 0, b = R ? 1 / (w - i) : 0, e = T ? 1 / (j + 1) : 0, f = B ? 1 / (h - j) : 0;
+    const sum = a + b + e + f;
+    if (!sum) continue;
+    const o = ((j + T) * sw + i + L) * 4;
+    for (let c = 0; c < 3; c++)
+      d[o + c] = ((a && a * left[j * 3 + c]) + (b && b * right[j * 3 + c]) + (e && e * top[i * 3 + c]) + (f && f * bottom[i * 3 + c])) / sum;
+  }
+  ctx.putImageData(img, x - L, y - T);
+}
+
+function paint() {
+  if (!frame) return;
+  vctx.drawImage(frame, 0, 0, W, H);
+  const all = drag ? [...boxes, drag.box] : boxes;
+  all.forEach(b => { if (b.w > 3 && b.h > 3) clean(vctx, b, method()); });
+  const line = Math.max(2, W / 320);
+  all.forEach(b => {
+    for (const [dash, width, color] of [[[], line * 2.5, 'rgba(0,0,0,.55)'], [[line * 4, line * 3], line, '#f3d68f']]) {
+      vctx.setLineDash(dash);
+      vctx.lineWidth = width;
+      vctx.strokeStyle = color;
+      vctx.strokeRect(b.x, b.y, b.w, b.h);
+    }
+  });
+}
+
+async function show(t) {
+  want = t;
+  if (seeking) return;
+  seeking = true;
+  while (want !== null) {
+    const at = want; want = null;
+    const r = await sink.getCanvas(at);
+    if (r) frame = r.canvas;
+    paint();
+  }
+  seeking = false;
+}
+
+let url = '';
+function showResult(blob) {
+  const player = $('preview');
+  if (url) { player.pause(); player.removeAttribute('src'); player.load(); URL.revokeObjectURL(url); url = ''; }
+  if (blob) player.src = url = URL.createObjectURL(blob);
+  player.hidden = $('save').hidden = $('edit').hidden = !blob;
+  view.hidden = $('run').hidden = document.querySelector('.time').hidden = !!blob;
+}
+
+function reset() {
+  result = null;
+  showResult(null);
+  $('run').disabled = !boxes.length;
+}
+
+async function load(f) {
+  if (!f || working) return;
+  say('Opening video…');
+  try {
+    if (!window.VideoEncoder) throw new Error('This browser cannot process video. Use the latest Chrome or Edge.');
+    MB ||= await import('https://cdn.jsdelivr.net/npm/mediabunny@1.66.5/dist/bundles/mediabunny.min.mjs');
+    const input = new MB.Input({formats: MB.ALL_FORMATS, source: new MB.BlobSource(f)});
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error('This browser cannot read that video. Try an MP4 (H.264) file.');
+    W = await track.getDisplayWidth(); H = await track.getDisplayHeight();
+    W -= W % 2; H -= H % 2;
+    const start = await track.getFirstTimestamp();
+    sink = new MB.CanvasSink(track);
+    view.width = W; view.height = H;
+    $('seek').min = start; $('seek').max = await input.computeDuration(); $('seek').value = start;
+    $('now').textContent = clock(start); $('total').textContent = clock($('seek').max);
+    file = f; boxes = []; frame = null; reset();
+    $('drop').hidden = true; $('editor').hidden = false;
+    await show(start);
+    say('Drag on the video to draw a box over each watermark.');
+  } catch (e) { say(e.message); }
+}
+
+function lock(on) {
+  working = on;
+  for (const id of ['run', 'undo', 'other', 'mode', 'seek']) $(id).disabled = on;
+  $('bar').hidden = !on;
+  $('bar').value = 0;
+  if (!on) $('run').disabled = !boxes.length;
+}
+
+$('run').onclick = async () => {
+  const mode = method();
+  const canvas = new OffscreenCanvas(W, H), ctx = canvas.getContext('2d', {willReadFrequently: true});
+  lock(true);
+  say('Processing… keep this tab open.');
+  try {
+    const input = new MB.Input({formats: MB.ALL_FORMATS, source: new MB.BlobSource(file)});
+    const output = new MB.Output({format: new MB.Mp4OutputFormat(), target: new MB.BufferTarget()});
+    const avc = await MB.canEncodeVideo('avc', {width: W, height: H});
+    const job = await MB.Conversion.init({input, output, video: {
+      codec: avc ? 'avc' : undefined,
+      bitrate: MB.QUALITY_HIGH,
+      allowTransformationMetadata: false,
+      processedWidth: W,
+      processedHeight: H,
+      process: sample => {
+        sample.draw(ctx, 0, 0, W, H);
+        boxes.forEach(b => clean(ctx, b, mode));
+        return canvas;
+      }
+    }});
+    const lost = type => job.discardedTracks.some(d => d.track.type === type);
+    if (!job.isValid || lost('video')) throw new Error('This browser could not encode the video. Try Chrome or Edge.');
+    job.onProgress = p => { $('bar').value = p; say('Processing ' + Math.round(p * 100) + '%. Keep this tab open.'); };
+    await job.execute();
+    result = new Blob([output.target.buffer], {type: 'video/mp4'});
+    showResult(result);
+    $('preview').scrollIntoView({behavior: 'smooth', block: 'center'});
+    say(lost('audio') ? 'Done, but the audio could not be kept.' : 'Done. Play the full video, then download it.');
+  } catch (e) { say('Export failed: ' + e.message); }
+  lock(false);
+};
+
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(result);
+  a.download = file.name.replace(/\.[^.]+$/, '') + '-clean.mp4';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+
+const pos = e => {
+  const r = view.getBoundingClientRect();
+  return [Math.round(Math.min(W, Math.max(0, (e.clientX - r.left) * W / r.width))),
+          Math.round(Math.min(H, Math.max(0, (e.clientY - r.top) * H / r.height)))];
+};
+view.onpointerdown = e => {
+  if (working) return;
+  view.setPointerCapture(e.pointerId);
+  const [x, y] = pos(e);
+  drag = {x, y, box: {x, y, w: 0, h: 0}};
+};
+view.onpointermove = e => {
+  if (!drag) return;
+  const [x, y] = pos(e);
+  drag.box = {x: Math.min(x, drag.x), y: Math.min(y, drag.y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y)};
+  paint();
+};
+view.onpointerup = view.onpointercancel = () => {
+  if (!drag) return;
+  if (drag.box.w > 3 && drag.box.h > 3) { boxes.push(drag.box); reset(); }
+  drag = null;
+  paint();
+};
+
+$('file').onchange = e => load(e.target.files[0]);
+$('other').onclick = () => { $('file').value = ''; $('file').click(); };
+$('undo').onclick = () => { boxes.pop(); reset(); paint(); };
+$('mode').onchange = () => { reset(); paint(); };
+$('edit').onclick = () => { reset(); paint(); };
+$('preview').onerror = () => say('The preview cannot play here, but you can still download the video.');
+$('seek').oninput = e => { $('now').textContent = clock(e.target.value); show(+e.target.value); };
+addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); load(e.dataTransfer.files[0]); });
+</script>
+</body>
+</html>
