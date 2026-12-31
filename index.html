@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Video Watermark Remover</title>
-<meta name="description" content="Remove a watermark from your own video, right in your browser. Paint over it, export and watch the result before downloading. Your video is never uploaded.">
+<meta name="description" content="Remove a watermark from your own video, right in your browser. Draw a box, export and watch the result before downloading. Your video is never uploaded.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23c79a3e'/><rect x='9' y='9' width='14' height='14' fill='none' stroke='%2317130a' stroke-width='2.5' stroke-dasharray='5 3'/></svg>">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600&display=swap">
 <style>
@@ -59,22 +59,6 @@ li:before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;
 footer{margin-top:28px;text-align:center;color:var(--mute);font-size:12px}
 @media (max-width:540px){header span{display:none}fieldset{width:100%}fieldset label{flex:1}.row button{flex:1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-.side{min-width:0}
-fieldset{display:grid;grid-template-columns:repeat(4,1fr);min-width:0;border-radius:22px}
-fieldset span{display:flex;align-items:center;justify-content:center;white-space:nowrap}
-button,fieldset span{min-height:40px}
-#view,#preview{max-height:70vh}
-body.editing .hero,body.editing ul{display:none}
-body.editing header{margin-bottom:16px}
-@media (min-width:900px){body.editing main{max-width:1240px}
-#editor{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 18px;align-content:start}
-#editor>.stage,#editor>.time{grid-column:1}.side{grid-column:2;grid-row:1/span 2}
-.side .row{flex-direction:column;align-items:stretch;border:0;padding-top:0}
-.side fieldset{grid-template-columns:1fr 1fr;width:100%;margin:0}
-#view,#preview{max-height:calc(100vh - 190px)}}
-@media (max-width:540px){main{padding:10px 8px 28px}.panel{padding:8px;border-radius:16px}.hero{padding:24px 0 16px}
-fieldset{grid-template-columns:1fr 1fr;width:100%}#view,#preview{max-height:58vh}
-.time{gap:8px;padding:10px 2px}.row button{flex:1 1 40%}}
 </style>
 </head>
 <body>
@@ -82,18 +66,17 @@ fieldset{grid-template-columns:1fr 1fr;width:100%}#view,#preview{max-height:58vh
 <header><i class="logo"></i>CleanFrame<span>Video watermark remover</span></header>
 <div class="hero">
 <h1>Remove the mark.<br>Keep the moment.</h1>
-<p>Paint over the watermark, export, then watch the full result before you download it.</p>
+<p>Draw a box over the watermark, export, then watch the full result before you download it.</p>
 </div>
 <div class="panel">
 <label id="drop"><i>↑</i><b>Drop your video here</b><small>or click to browse (MP4, MOV, WebM)</small><input type="file" id="file" accept="video/*"></label>
 <section id="editor" hidden>
   <div class="stage"><canvas id="view"></canvas><video id="preview" controls playsinline hidden></video></div>
   <div class="time"><video id="source" playsinline preload="auto"></video><button id="play">Play</button><span id="now">0:00</span><input type="range" id="seek" step="0.05" aria-label="Preview position"><span id="total">0:00</span></div>
-  <div class="side"><label id="tune"><span id="tunename">Brush size</span> <input type="range" id="strength" min="4" max="40" value="18"></label>
+  <label id="tune">Detection <input type="range" id="strength" min="4" max="40" value="30"></label>
   <div class="row">
     <fieldset id="mode" aria-label="Method">
-      <label><input type="radio" name="mode" value="brush" checked><span>Brush</span></label>
-      <label><input type="radio" name="mode" value="mark"><span>Auto</span></label>
+      <label><input type="radio" name="mode" value="mark" checked><span>Watermark only</span></label>
       <label><input type="radio" name="mode" value="fill"><span>Whole box</span></label>
       <label><input type="radio" name="mode" value="blur"><span>Blur</span></label>
     </fieldset>
@@ -103,7 +86,7 @@ fieldset{grid-template-columns:1fr 1fr;width:100%}#view,#preview{max-height:58vh
     <button id="edit" hidden>Back to editing</button>
     <button id="save" class="go" hidden>Download video</button>
   </div>
-  <progress id="bar" max="1" value="0" hidden></progress></div>
+  <progress id="bar" max="1" value="0" hidden></progress>
 </section>
 </div>
 <div id="msg" role="status"></div>
@@ -119,17 +102,48 @@ const say = s => $('msg').textContent = s;
 const method = () => document.querySelector('[name=mode]:checked').value;
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
-function clean(ctx, {x, y, w, h}) {
-  tiny.width = Math.max(1, Math.round(w / 16));
-  tiny.height = Math.max(1, Math.round(h / 16));
-  tctx.drawImage(ctx.canvas, x, y, w, h, 0, 0, tiny.width, tiny.height);
-  ctx.drawImage(tiny, x, y, w, h);
+function clean(ctx, box, mode) {
+  if (mode === 'mark') { if (box.steps) fillMarks(ctx, box); return; }
+  const {x, y, w, h} = box;
+  if (mode === 'blur') {
+    tiny.width = Math.max(1, Math.round(w / 16));
+    tiny.height = Math.max(1, Math.round(h / 16));
+    tctx.drawImage(ctx.canvas, x, y, w, h, 0, 0, tiny.width, tiny.height);
+    ctx.drawImage(tiny, x, y, w, h);
+    return;
+  }
+  // Smart fill: rebuild the box from the pixels just outside it
+  const L = x > 0 ? 1 : 0, T = y > 0 ? 1 : 0, R = x + w < W ? 1 : 0, B = y + h < H ? 1 : 0;
+  const img = ctx.getImageData(x - L, y - T, w + L + R, h + T + B), d = img.data, sw = img.width;
+  const src = d.slice(), px = (X, Y, c) => src[(Y * sw + X) * 4 + c];
+  const line = (n, at) => {
+    const out = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) {
+      let s = 0;
+      for (let k = -2; k <= 2; k++) s += at(Math.min(n - 1, Math.max(0, i + k)), c);
+      out[i * 3 + c] = s / 5;
+    }
+    return out;
+  };
+  const left = L && line(h, (i, c) => px(0, i + T, c)), right = R && line(h, (i, c) => px(sw - 1, i + T, c));
+  const top = T && line(w, (i, c) => px(i + L, 0, c)), bottom = B && line(w, (i, c) => px(i + L, img.height - 1, c));
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const a = L ? 1 / (i + 1) : 0, b = R ? 1 / (w - i) : 0, e = T ? 1 / (j + 1) : 0, f = B ? 1 / (h - j) : 0;
+    const sum = a + b + e + f;
+    if (!sum) continue;
+    const o = ((j + T) * sw + i + L) * 4;
+    for (let c = 0; c < 3; c++)
+      d[o + c] = ((a && a * left[j * 3 + c]) + (b && b * right[j * 3 + c]) + (e && e * top[i * 3 + c]) + (f && f * bottom[i * 3 + c])) / sum;
+  }
+  ctx.putImageData(img, x - L, y - T);
 }
+
+const NEAR = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
 
 // Sample frames across the video: edges that stay in place belong to the watermark
 async function analyse(box) {
-  const rx = Math.max(0, box.x - 8), ry = Math.max(0, box.y - 8);
-  const rw = Math.min(W, box.x + box.w + 8) - rx, rh = Math.min(H, box.y + box.h + 8) - ry;
+  const rx = Math.max(0, box.x - 4), ry = Math.max(0, box.y - 4);
+  const rw = Math.min(W, box.x + box.w + 4) - rx, rh = Math.min(H, box.y + box.h + 4) - ry;
   const from = +$('seek').min, span = $('seek').max - from;
   const times = Array.from({length: 16}, (_, i) => from + span * (i + 0.5) / 16);
   const cx = new OffscreenCanvas(rw, rh).getContext('2d', {willReadFrequently: true});
@@ -155,25 +169,15 @@ async function analyse(box) {
 
 function buildMask(box) {
   const {rx, ry, rw, rh, edge} = box, limit = 44 - $('strength').value;
-  const on = Array.from(edge, v => v > limit), stack = [];
-  // Lines that run out past the box belong to background objects, so keep them
-  const drop = i => { if (on[i]) { on[i] = false; stack.push(i); } };
-  for (let i = 0; i < on.length; i++) {
-    const x = i % rw, y = Math.floor(i / rw);
-    if ((x === 0 && rx > 0) || (x === rw - 1 && rx + rw < W) || (y === 0 && ry > 0) || (y === rh - 1 && ry + rh < H)) drop(i);
-  }
-  while (stack.length) {
-    const i = stack.pop(), x = i % rw;
-    for (const d of [-rw - 1, -rw, -rw + 1, -1, 1, rw - 1, rw, rw + 1]) if (Math.abs((i + d) % rw - x) <= 1) drop(i + d);
-  }
-  const mask = new Uint8Array(rw * rh), seen = new Uint8Array(rw * rh);
-  on.forEach((v, i) => {
-    if (!v) return;
+  const mask = new Uint8Array(rw * rh), seen = new Uint8Array(rw * rh), stack = [];
+  edge.forEach((value, i) => {
+    if (value <= limit) return;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-      const x = i % rw + dx, y = Math.floor(i / rw) + dy;
-      if (x + rx >= box.x && x + rx < box.x + box.w && y + ry >= box.y && y + ry < box.y + box.h) mask[y * rw + x] = 1;
+      const X = i % rw + dx, Y = Math.floor(i / rw) + dy;
+      if (X + rx >= box.x && X + rx < box.x + box.w && Y + ry >= box.y && Y + ry < box.y + box.h) mask[Y * rw + X] = 1;
     }
   });
+  // Anything not reachable from outside is the mark or a gap inside it
   const visit = i => { if (i >= 0 && i < mask.length && !mask[i] && !seen[i]) { seen[i] = 1; stack.push(i); } };
   for (let i = 0; i < mask.length; i++) if (i < rw || i >= mask.length - rw || i % rw === 0 || i % rw === rw - 1) visit(i);
   while (stack.length) {
@@ -182,75 +186,35 @@ function buildMask(box) {
     if (i % rw) visit(i - 1);
     if (i % rw < rw - 1) visit(i + 1);
   }
-  box.pixels = [];
-  seen.forEach((v, i) => { if (!v) box.pixels.push((ry + Math.floor(i / rw)) * W + rx + i % rw); });
-}
-
-const DIR = [[1, 0], [0, 1], [1, 1], [1, -1], [2, 1], [1, 2], [2, -1], [1, -2]];
-let plan = null;
-
-// Collect every pixel to repair and where each one can borrow colour from
-function rebuild() {
-  const mode = method(), mask = new Uint8Array(W * H), list = [];
-  const add = i => { if (!mask[i]) { mask[i] = 1; list.push(i); } };
-  for (const b of boxes) {
-    if (b.points) {
-      for (const [px, py] of b.points)
-        for (let y = Math.max(0, py - b.r); y <= Math.min(H - 1, py + b.r); y++)
-          for (let x = Math.max(0, px - b.r); x <= Math.min(W - 1, px + b.r); x++)
-            if ((x - px) ** 2 + (y - py) ** 2 <= b.r * b.r) add(y * W + x);
-    } else if (mode === 'fill') {
-      for (let y = b.y; y < Math.min(H, b.y + b.h); y++) for (let x = b.x; x < Math.min(W, b.x + b.w); x++) add(y * W + x);
-    } else if (mode !== 'blur') b.pixels?.forEach(add);
-  }
-  plan = null;
-  if (!list.length) return;
-  const donors = new Int32Array(list.length * 16).fill(-1), dist = new Float32Array(list.length * 16);
-  let x0 = W, y0 = H, x1 = 0, y1 = 0;
-  const grow = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
-  list.forEach((p, k) => {
-    const px = p % W, py = (p - px) / W;
-    grow(px, py);
-    for (let n = 0; n < 16; n++) {
-      const [dx, dy] = DIR[n >> 1], side = n % 2 ? -1 : 1;
-      for (let t = 1; ; t++) {
-        const x = px + dx * t * side, y = py + dy * t * side;
-        if (x < 0 || y < 0 || x >= W || y >= H) break;
-        if (mask[y * W + x]) continue;
-        donors[k * 16 + n] = y * W + x;
-        dist[k * 16 + n] = t * Math.hypot(dx, dy);
-        grow(x, y);
-        break;
+  let left = [];
+  for (let i = 0; i < mask.length; i++) if (!seen[i]) left.push(i);
+  // Repair order: outer pixels first, working inwards
+  const done = seen.slice(), steps = [];
+  while (left.length) {
+    const now = [], later = [];
+    for (const i of left) {
+      const near = [];
+      for (const [dx, dy] of NEAR) {
+        const X = i % rw + dx, j = i + dy * rw + dx;
+        if (X >= 0 && X < rw && done[j]) near.push(j);
       }
+      if (near.length) now.push([i, near]); else later.push(i);
     }
-  });
-  const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
-  const local = i => i < 0 ? -1 : ((Math.floor(i / W) - y0) * rw + i % W - x0) * 4;
-  plan = {x0, y0, rw, rh, at: list.map(local), donors: donors.map(local), dist};
+    if (!now.length) break;
+    for (const step of now) { done[step[0]] = 1; steps.push(step); }
+    left = later;
+  }
+  box.steps = steps;
 }
 
-// Edge-aware fill: favour directions whose two ends match, so object lines continue through the mark
-function repair(ctx) {
-  if (!plan) return;
-  const {x0, y0, rw, rh, at, donors, dist} = plan;
-  const img = ctx.getImageData(x0, y0, rw, rh), d = img.data;
-  at.forEach((o, k) => {
-    let r = 0, g = 0, b = 0, sum = 0;
-    for (let n = k * 16, end = n + 16; n < end; n += 2) {
-      let i = donors[n], j = donors[n + 1], la = dist[n], lb = dist[n + 1], diff = 80;
-      if (i < 0 && j < 0) continue;
-      if (i < 0) { i = j; la = lb; }
-      else if (j < 0) { j = i; lb = la; }
-      else diff = Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
-      const f = la / (la + lb), w = 1 / ((diff * diff + 100) * (la + lb));
-      r += w * (d[i] + (d[j] - d[i]) * f);
-      g += w * (d[i + 1] + (d[j + 1] - d[i + 1]) * f);
-      b += w * (d[i + 2] + (d[j + 2] - d[i + 2]) * f);
-      sum += w;
-    }
-    if (sum) { d[o] = r / sum; d[o + 1] = g / sum; d[o + 2] = b / sum; }
-  });
-  ctx.putImageData(img, x0, y0);
+function fillMarks(ctx, {rx, ry, rw, rh, steps}) {
+  const img = ctx.getImageData(rx, ry, rw, rh), d = img.data;
+  for (const [i, near] of steps) for (let c = 0; c < 3; c++) {
+    let sum = 0;
+    for (const j of near) sum += d[j * 4 + c];
+    d[i * 4 + c] = sum / near.length;
+  }
+  ctx.putImageData(img, rx, ry);
 }
 
 async function scan(box) {
@@ -262,31 +226,17 @@ async function scan(box) {
     say('Check the preview. Raise Detection if traces remain, lower it if too much changes.');
   } catch (e) { say('Could not analyse this area: ' + e.message); }
   lock(false);
-  rebuild();
   paint();
 }
 
 function paint() {
   if (!frame) return;
   vctx.drawImage(frame, 0, 0, W, H);
-  const all = drag ? [...boxes, drag.points ? drag : drag.box] : boxes;
-  if (method() === 'blur') all.forEach(b => b.w > 3 && b.h > 3 && clean(vctx, b));
-  repair(vctx);
-  if (drag?.points) {
-    const [x, y] = drag.points.at(-1);
-    vctx.setLineDash([]);
-    vctx.lineCap = vctx.lineJoin = 'round';
-    vctx.lineWidth = drag.r * 2;
-    vctx.strokeStyle = 'rgba(243,214,143,.55)';
-    vctx.beginPath();
-    drag.points.forEach(p => vctx.lineTo(...p));
-    vctx.lineTo(x + 0.1, y);
-    vctx.stroke();
-  }
+  const all = drag ? [...boxes, drag.box] : boxes;
+  all.forEach(b => { if (b.w > 3 && b.h > 3) clean(vctx, b, method()); });
   if (!$('source').paused) return;
   const line = Math.max(2, W / 320);
   all.forEach(b => {
-    if (!b.w) return;
     for (const [dash, width, color] of [[[], line * 2.5, 'rgba(0,0,0,.55)'], [[line * 4, line * 3], line, '#f3d68f']]) {
       vctx.setLineDash(dash);
       vctx.lineWidth = width;
@@ -321,7 +271,6 @@ function showResult(blob) {
 function reset() {
   result = null;
   showResult(null);
-  rebuild();
   $('run').disabled = !boxes.length;
 }
 
@@ -344,12 +293,11 @@ async function load(f) {
     $('now').textContent = clock(start); $('total').textContent = clock($('seek').max);
     file = f; boxes = []; frame = null; reset();
     $('drop').hidden = true; $('editor').hidden = false;
-    document.body.classList.add('editing');
     URL.revokeObjectURL($('source').src);
     $('play').hidden = false;
     $('source').src = URL.createObjectURL(f);
     await show(start);
-    say('Paint over the watermark with your mouse or finger.');
+    say('Drag a box closely around each watermark.');
   } catch (e) { say(e.message); }
 }
 
@@ -382,8 +330,7 @@ $('run').onclick = async () => {
       processedHeight: H,
       process: sample => {
         sample.draw(ctx, 0, 0, sample.displayWidth, sample.displayHeight); // never rescale
-        if (mode === 'blur') boxes.forEach(b => b.w && clean(ctx, b));
-        repair(ctx);
+        boxes.forEach(b => clean(ctx, b, mode));
         return canvas;
       }
     }});
@@ -417,45 +364,26 @@ view.onpointerdown = e => {
   $('source').pause();
   view.setPointerCapture(e.pointerId);
   const [x, y] = pos(e);
-  drag = method() === 'brush'
-    ? {points: [[x, y]], r: Math.max(3, Math.round($('strength').value * Math.min(W, H) / 1200))}
-    : {x, y, box: {x, y, w: 0, h: 0}};
+  drag = {x, y, box: {x, y, w: 0, h: 0}};
 };
 view.onpointermove = e => {
   if (!drag) return;
   const [x, y] = pos(e);
-  if (drag.points) {
-    const [a, b] = drag.points.at(-1), n = Math.ceil(Math.hypot(x - a, y - b) / (drag.r / 2));
-    for (let i = 1; i <= n; i++) drag.points.push([Math.round(a + (x - a) * i / n), Math.round(b + (y - b) * i / n)]);
-  } else drag.box = {x: Math.min(x, drag.x), y: Math.min(y, drag.y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y)};
+  drag.box = {x: Math.min(x, drag.x), y: Math.min(y, drag.y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y)};
   paint();
 };
 view.onpointerup = view.onpointercancel = () => {
   if (!drag) return;
-  const item = drag.points ? drag : drag.box;
+  if (drag.box.w > 3 && drag.box.h > 3) { boxes.push(drag.box); reset(); scan(drag.box); }
   drag = null;
-  if (item.points || (item.w > 3 && item.h > 3)) {
-    boxes.push(item);
-    reset();
-    if (!item.points) scan(item);
-  }
   paint();
 };
 
 $('file').onchange = e => load(e.target.files[0]);
 $('other').onclick = () => { $('file').value = ''; $('file').click(); };
 $('undo').onclick = () => { boxes.pop(); reset(); paint(); };
-$('mode').onchange = () => {
-  const m = method();
-  $('tune').hidden = m !== 'mark' && m !== 'brush';
-  $('tunename').textContent = m === 'brush' ? 'Brush size' : 'Detection';
-  $('strength').value = m === 'brush' ? 18 : 30;
-  reset(); paint();
-};
-$('strength').oninput = () => {
-  if (method() !== 'mark') return;
-  boxes.forEach(b => b.edge && buildMask(b)); reset(); paint();
-};
+$('mode').onchange = () => { $('tune').hidden = method() !== 'mark'; reset(); paint(); };
+$('strength').oninput = () => { boxes.forEach(b => b.edge && buildMask(b)); reset(); paint(); };
 $('edit').onclick = () => { reset(); paint(); };
 $('preview').onerror = () => say('The preview cannot play here, but you can still download the video.');
 const source = $('source');
